@@ -42,7 +42,7 @@ GitHub Actions 的 `Crest Watch` 工作流在 `macos-latest` 上执行 Swift 契
 
 ## 从 Windows 发布 TestFlight
 
-1. 在 App Store Connect 新建 iOS App，主 Bundle ID 选 `site.bupt.crest.watch`，SKU 可填 `crest-watch`。内嵌 Watch Bundle ID 为 `site.bupt.crest.watch.watchkitapp`。两个 ID 已注册，两个 App Store Profile 已签发，均匹配 Apple Distribution 证书 `TZZTRVZTZK`，本次签发的有效期至 2027-12-07。
+1. 在 App Store Connect 新建 iOS App，主 Bundle ID 选 `site.bupt.crest.watch`，SKU 可填 `crest-watch`。内嵌 Watch Bundle ID 为 `site.bupt.crest.watch.watchkitapp`，并提前签发对应的 App Store Provisioning Profile。
 2. 将本项目推到自己的 GitHub 仓库 main 分支。使用已登录目标账号的 GitHub CLI，在项目根目录运行下方的 Secrets 配置命令一次。脚本从本机 `%USERPROFILE%\.crest\ios-signing\` 读取两个 Profile、证书及其口令，通过标准输入写入目标仓库的 Actions Secrets。ASC 私钥用于 Windows 本机直传。
 3. 执行带 `sign=true` 的工作流，完成后从 Actions 运行链接取得数字 Run ID。导出的 artifact 包含 IPA 和来自包内 Info.plist 的版本信息。
 4. 运行本地发布脚本。它按主 Bundle ID 查找 ASC App，配置默认内部测试组，下载对应构建，调用本机 `asc-deploy.mjs upload` 通过 `/v1/buildUploads` 直传，最后查询 Apple 的处理状态。等待状态为 `VALID` 和 `IN_BETA_TESTING` 后从 TestFlight 安装。

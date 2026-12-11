@@ -53,4 +53,4 @@ jobs:
             build/export/*.ipa
             build/export/build.json
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 1
