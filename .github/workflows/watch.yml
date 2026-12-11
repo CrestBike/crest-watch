@@ -1,0 +1,56 @@
+name: Crest Watch
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Export a signed TestFlight IPA
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and verify the companion and watch app
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate
+          swift_target="$(uname -m)-apple-macosx14.0"
+          swiftc -target "$swift_target" Shared/Endpoint.swift Watch/Contract.swift Tests/Contracts.swift -o "$RUNNER_TEMP/contracts"
+          "$RUNNER_TEMP/contracts"
+          swiftc -target "$swift_target" Watch/Contract.swift Watch/CrestClient.swift Tests/Network.swift -o "$RUNNER_TEMP/network-check"
+          python3 Tests/network_fixture.py "$RUNNER_TEMP/network-check"
+          xcodebuild -project CrestWatch.xcodeproj -scheme Crest -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/derived CODE_SIGNING_ALLOWED=NO build
+          test -f build/derived/Build/Products/Release-iphoneos/Crest.app/Watch/CrestWrist.app/CrestWrist
+  archive:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Sign and export
+        env:
+          DIST_P12: ${{ secrets.DIST_P12 }}
+          DIST_PASSWORD: ${{ secrets.DIST_PASSWORD }}
+          PHONE_PROFILE: ${{ secrets.PHONE_PROFILE }}
+          WATCH_PROFILE: ${{ secrets.WATCH_PROFILE }}
+        run: bash scripts/archive.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crest-watch-testflight
+          path: |
+            build/export/*.ipa
+            build/export/build.json
+          if-no-files-found: error
+          retention-days: 5

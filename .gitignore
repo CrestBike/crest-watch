@@ -1,0 +1,13 @@
+*.xcodeproj/
+DerivedData/
+build/
+*.ipa
+*.xcarchive/
+*.xcuserstate
+*.mobileprovision
+*.p8
+*.p12
+*.key
+*.p12pass
+credentials.json
+.DS_Store
