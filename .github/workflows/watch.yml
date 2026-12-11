@@ -2,11 +2,12 @@ name: Crest Watch
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
       sign:
-        description: Export a signed TestFlight IPA
+        description: Sign and upload directly to TestFlight
         type: boolean
         default: false
 permissions:
@@ -31,7 +32,9 @@ jobs:
           test -f build/derived/Build/Products/Release-iphoneos/Crest.app/Watch/CrestWrist.app/CrestWrist
   archive:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main')
+      || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,18 +42,30 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-      - name: Sign and export
+      - name: Sign and export IPA
         env:
           DIST_P12: ${{ secrets.DIST_P12 }}
           DIST_PASSWORD: ${{ secrets.DIST_PASSWORD }}
           PHONE_PROFILE: ${{ secrets.PHONE_PROFILE }}
           WATCH_PROFILE: ${{ secrets.WATCH_PROFILE }}
         run: bash scripts/archive.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: crest-watch-testflight
-          path: |
-            build/export/*.ipa
-            build/export/build.json
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload directly to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          : "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_KEY_P8:?}"
+          key_dir="$HOME/.appstoreconnect/private_keys"
+          key_file="$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          cleanup() { rm -f "$key_file"; }
+          trap cleanup EXIT
+          mkdir -p "$key_dir"
+          chmod 700 "$key_dir"
+          printf '%s' "$ASC_KEY_P8" | base64 -D > "$key_file"
+          chmod 600 "$key_file"
+          ipa="$(ls build/export/*.ipa | head -n 1)"
+          test -f "$ipa"
+          xcrun altool --upload-app --type ios --file "$ipa" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
