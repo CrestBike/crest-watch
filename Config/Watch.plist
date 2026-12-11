@@ -21,6 +21,9 @@
     </dict>
   </dict>
   <key>NSLocalNetworkUsageDescription</key><string>连接同一局域网内的山径桌面端，显示骑行数据并调节训练。</string>
+  <key>NSHealthShareUsageDescription</key><string>读取 Apple Watch 实时光学心率，用于同步至山径桌面端骑行仪表盘。</string>
+  <key>NSHealthUpdateUsageDescription</key><string>开启室内骑行训练会话以持续采集实时心率并保持屏幕常亮。</string>
+  <key>WKBackgroundModes</key><array><string>workout-processing</string></array>
   <key>WKApplication</key><true/>
   <key>WKCompanionAppBundleIdentifier</key><string>site.bupt.crest.watch</string>
   <key>WKRunsIndependentlyOfCompanionApp</key><true/>

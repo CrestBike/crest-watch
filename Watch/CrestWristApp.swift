@@ -4,14 +4,23 @@ import SwiftUI
 struct CrestWristApp: App {
     @StateObject private var ride = RideStore()
     @StateObject private var link = AddressLink()
+    @StateObject private var watchHR = WatchHeartRate()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            WristPages(ride: ride, link: link)
+            WristPages(ride: ride, link: link, watchHR: watchHR)
                 .tint(Color(rgb: 0xfc4c02))
+                .onAppear {
+                    watchHR.onSample = { [weak ride] bpm in
+                        ride?.pushWatchHeartRate(bpm)
+                    }
+                }
                 .onChange(of: phase, initial: true) { _, value in
-                    ride.foreground(value == .active)
+                    ride.foreground(value == .active || watchHR.active)
+                }
+                .onChange(of: watchHR.active) { _, running in
+                    if running { ride.foreground(true) }
                 }
         }
     }
@@ -27,39 +36,70 @@ extension Color {
 private struct WristPages: View {
     @ObservedObject var ride: RideStore
     @ObservedObject var link: AddressLink
+    @ObservedObject var watchHR: WatchHeartRate
     @State private var page = 0
+    @State private var catalogTab = 0
     @State private var address = ""
     @State private var code = ""
 
     var body: some View {
         TabView(selection: $page) {
-            PowerDial(ride: ride, visible: page == 0).tag(0)
+            PowerDial(ride: ride, watchHR: watchHR, visible: page == 0).tag(0)
+
             ScrollView {
                 VStack(spacing: 7) {
-                    Text("课表控制").font(.headline)
-                    Text(ride.status).font(.caption2)
+                    Text("训练控制").font(.headline)
+                    Text(ride.status).font(.caption2).foregroundStyle(.secondary)
+                    Button {
+                        watchHR.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: watchHR.active ? "heart.fill" : "heart")
+                                .foregroundStyle(watchHR.active ? .red : .primary)
+                            Text(watchHR.active
+                                 ? "手表心率 \(watchHR.bpm.map { "\($0)" } ?? "--") bpm"
+                                 : "开启手表心率直推")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(watchHR.active ? Color(rgb: 0x2a9a7f) : Color(rgb: 0xfc4c02))
+
                     let paused = ride.workout?.state == "paused"
                     let erg = ride.workout?.mode == "erg"
                     Button(paused ? "继续课表" : "暂停课表") {
                         ride.send(Command(action: paused ? "resume" : "pause"))
-                    }.disabled(!erg || !(paused || ride.workout?.state == "running"))
+                    }.disabled(!ride.online || ride.sending || !erg || !(paused || ride.workout?.state == "running"))
                     Button("跳过当前间歇") { ride.send(Command(action: "skip")) }
-                        .disabled(ride.workout?.structured != true)
+                        .disabled(!ride.online || ride.sending || ride.workout?.structured != true)
                     Text("强度  \(ride.workout?.biasPct.map { "\($0)%" } ?? "—")").font(.caption)
                     HStack {
                         biasButton(-5)
                         biasButton(5)
-                    }.disabled(ride.workout?.structured != true)
+                    }.disabled(!ride.online || ride.sending || ride.workout?.structured != true)
                     if !ride.notice.isEmpty { Text(ride.notice).font(.caption2) }
-                }.disabled(!ride.online || ride.sending)
+                }
             }.tag(1)
+
+            CatalogPage(ride: ride, tab: $catalogTab).tag(2)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("桌面连接").font(.headline)
-                    Text(ride.status).font(.caption)
-                    TextField("桌面 HTTP 地址", text: $address)
+                    Text(ride.status).font(.caption).foregroundStyle(.secondary)
+                    TextField(Endpoint.defaultAddress, text: $address)
                     if !link.suggestion.isEmpty {
-                        Button("使用 iPhone 地址") { address = link.suggestion }
+                        Button(link.suggestedCode.isEmpty ? "使用 iPhone 地址" : "一键使用 iPhone 扫码配对") {
+                            address = link.suggestion
+                            if !link.suggestedCode.isEmpty {
+                                code = link.suggestedCode
+                                if ride.configure(address: address, code: code) {
+                                    code = ""
+                                    page = 0
+                                }
+                            }
+                        }
                     }
                     SecureField("四位配对码", text: $code)
                     Button(code.isEmpty ? "连接" : "配对并连接") {
@@ -68,17 +108,20 @@ private struct WristPages: View {
                             page = 0
                         }
                     }.buttonStyle(.borderedProminent)
-                    Text(ride.notice.isEmpty ? "已配对可留空配对码。" : ride.notice)
+                    Text(ride.notice.isEmpty ? "默认 \(Endpoint.defaultAddress)，已配对可留空配对码。" : ride.notice)
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-            }.tag(2)
+            }.tag(3)
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
         .onAppear {
             address = ride.address
-            if address.isEmpty { page = 2 }
+            if address.isEmpty { page = 3 }
         }
-        .onChange(of: page) { _, next in if next != 0 { ride.cancelTurns() } }
+        .onChange(of: page) { _, next in
+            if next != 0 { ride.cancelTurns() }
+            if next == 2 && ride.online { ride.refreshCatalog() }
+        }
     }
 
     private func biasButton(_ delta: Int) -> some View {
@@ -87,14 +130,109 @@ private struct WristPages: View {
     }
 }
 
+private struct CatalogPage: View {
+    @ObservedObject var ride: RideStore
+    @Binding var tab: Int
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("课表与路线").font(.headline)
+                    Spacer()
+                    Button {
+                        ride.refreshCatalog()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ride.online || ride.catalogLoading)
+                }
+                HStack(spacing: 4) {
+                    tabButton("课表", index: 0)
+                    tabButton("路线", index: 1)
+                }
+                if !ride.online {
+                    Text("请先连接桌面端 Crest。").font(.caption2).foregroundStyle(.secondary)
+                } else if ride.workout?.busy == true {
+                    Text("训练进行中，结束后可切换。").font(.caption2).foregroundStyle(.orange)
+                }
+                if !ride.catalogNotice.isEmpty {
+                    Text(ride.catalogNotice).font(.caption2).foregroundStyle(.red)
+                }
+                if tab == 0 {
+                    if ride.workoutsList.isEmpty {
+                        Text(ride.catalogLoading ? "加载中..." : "暂无课表").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(ride.workoutsList) { item in
+                            Button {
+                                ride.selectWorkout(item.id)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.name).font(.caption).lineLimit(1)
+                                        Text(item.duration > 0 ? "\(max(1, item.duration / 60)) 分钟" : "自由 ERG")
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if item.id == ride.activeWorkoutId {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(rgb: 0xfc4c02))
+                                    }
+                                }
+                            }
+                            .disabled(!ride.online || ride.workout?.busy == true)
+                        }
+                    }
+                } else {
+                    if ride.routesList.isEmpty {
+                        Text(ride.catalogLoading ? "加载中..." : "暂无路线").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(ride.routesList) { route in
+                            Button {
+                                ride.selectRoute(route.id)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(route.name).font(.caption).lineLimit(1)
+                                        Text(String(format: "%.1f km · ↑%.0f m", route.distanceKm, route.climbM))
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if route.id == ride.activeRouteId {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(rgb: 0xfc4c02))
+                                    }
+                                }
+                            }
+                            .disabled(!ride.online || ride.workout?.busy == true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func tabButton(_ title: String, index: Int) -> some View {
+        Button(title) { tab = index }
+            .font(.caption2.bold())
+            .buttonStyle(.borderedProminent)
+            .tint(tab == index ? Color(rgb: 0xfc4c02) : .gray.opacity(0.35))
+    }
+}
+
 private struct PowerDial: View {
     @ObservedObject var ride: RideStore
+    @ObservedObject var watchHR: WatchHeartRate
     let visible: Bool
     @State private var position = 0.0
     @FocusState private var focused: Bool
 
     private var watts: Double? { ride.live?.powerFresh == true ? ride.live?.power : nil }
     private var zone: Int? { Zones.index(watts: watts, ftp: ride.ftp) }
+    private var displayHR: Double? {
+        if ride.live?.heartFresh == true, let hr = ride.live?.heartRate { return hr }
+        if let local = watchHR.bpm { return Double(local) }
+        return nil
+    }
 
     var body: some View {
         GeometryReader { size in
@@ -128,9 +266,11 @@ private struct PowerDial: View {
                         .map { "\($0) W" } ?? "—")
                 }.font(.caption.bold())
                 HStack {
-                    metric("heart", value: ride.live?.heartFresh == true ? ride.live?.heartRate : nil, unit: "bpm")
+                    metric(watchHR.active ? "heart.fill" : "heart",
+                           tint: watchHR.active ? .red : .secondary,
+                           value: displayHR, unit: "bpm")
                     Spacer(minLength: 4)
-                    metric("arrow.triangle.2.circlepath", value: ride.live?.cadence, unit: "rpm")
+                    metric("arrow.triangle.2.circlepath", tint: .secondary, value: ride.live?.cadence, unit: "rpm")
                 }
             }
             .padding(.horizontal, 4)
@@ -149,9 +289,9 @@ private struct PowerDial: View {
         .onChange(of: visible && ride.crownEnabled, initial: true) { _, enabled in focused = enabled }
     }
 
-    private func metric(_ icon: String, value: Double?, unit: String) -> some View {
+    private func metric(_ icon: String, tint: Color, value: Double?, unit: String) -> some View {
         HStack(spacing: 2) {
-            Image(systemName: icon).foregroundStyle(.secondary)
+            Image(systemName: icon).foregroundStyle(tint)
             Text(value.map { String(Int($0.rounded())) } ?? "—")
             Text(unit).foregroundStyle(.secondary)
         }.font(.caption2)

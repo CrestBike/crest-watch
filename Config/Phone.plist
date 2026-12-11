@@ -21,6 +21,7 @@
     </dict>
   </dict>
   <key>NSLocalNetworkUsageDescription</key><string>连接同一局域网内的山径桌面端，显示骑行数据并调节训练。</string>
+  <key>NSCameraUsageDescription</key><string>扫描山径桌面端局域网共享二维码，自动填充地址与配对码。</string>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key><dict>
     <key>UIApplicationSupportsMultipleScenes</key><false/>

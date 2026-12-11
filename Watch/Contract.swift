@@ -13,6 +13,7 @@ struct Sensors: Decodable {
     let workout: Workout
     let recording: Recording
     let profileRevision: UInt64?
+    let selectedWorkoutId: String?
 }
 
 struct Workout: Decodable {
@@ -32,6 +33,7 @@ struct Workout: Decodable {
     var adjustable: Bool { mode == "erg" && ["running", "paused", "pedaling"].contains(state) }
     var freeERG: Bool { adjustable && duration == 0 && freeWatts != nil }
     var structured: Bool { adjustable && duration > 0 }
+    var busy: Bool { ["connecting", "pedaling", "arming", "running", "paused", "stopping", "releasing"].contains(state) }
     var remaining: Int? {
         guard duration > 0, let stageElapsed, let stageDuration else { return nil }
         return max(0, stageDuration - stageElapsed)
@@ -45,6 +47,43 @@ struct Command: Encodable {
     let action: String
     var delta_watts: Int? = nil
     var delta_pct: Int? = nil
+}
+
+struct WorkoutSummary: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let duration: Int
+    let category: String?
+}
+
+struct WorkoutsCatalog: Decodable {
+    let workouts: [WorkoutSummary]
+    let activeWorkoutId: String
+}
+
+struct RouteSummary: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let distanceKm: Double
+    let climbM: Double
+}
+
+struct RoutesCatalog: Decodable {
+    let routes: [RouteSummary]
+    let activeRouteId: String
+}
+
+struct HeartRatePush: Encodable {
+    let bpm: Int
+    let source: String
+}
+
+struct SelectWorkoutRequest: Encodable {
+    let workoutId: String
+}
+
+struct SelectRouteRequest: Encodable {
+    let routeId: String
 }
 
 enum Zones {

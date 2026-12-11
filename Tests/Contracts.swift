@@ -8,6 +8,12 @@ struct ContractChecks {
         for invalid in ["https://crest-pc.local", "http://john@host", "http://host/path", "http://host:0", "http://host?q=1"] {
             precondition(Endpoint.parse(invalid) == nil)
         }
+        let qrHash = Endpoint.parsePairing("http://crest-pc.local:8765/pair#code=4821")
+        precondition(qrHash?.origin.absoluteString == "http://crest-pc.local:8765" && qrHash?.code == "4821")
+        let qrQuery = Endpoint.parsePairing("http://192.168.1.9:8765/pair?code=0099")
+        precondition(qrQuery?.origin.absoluteString == "http://192.168.1.9:8765" && qrQuery?.code == "0099")
+        precondition(Endpoint.parsePairing("http://192.168.1.9:8765/")?.code == nil)
+        precondition(Endpoint.parsePairing("https://evil.example/pair#code=1234") == nil)
         let expected = [111, 151, 181, 211, 241, 302]
         for (i, boundary) in expected.enumerated() {
             precondition(Zones.index(watts: Double(boundary), ftp: 201) == i)

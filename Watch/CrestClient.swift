@@ -92,4 +92,24 @@ final class CrestClient {
         guard reply.ok else { throw CrestError.invalidResponse }
         return reply.workout
     }
+
+    func workouts() async throws -> WorkoutsCatalog {
+        try await JSONDecoder().decode(WorkoutsCatalog.self, from: request("workouts"))
+    }
+
+    func selectWorkout(_ id: String) async throws {
+        _ = try await request("workouts/select", body: JSONEncoder().encode(SelectWorkoutRequest(workoutId: id)))
+    }
+
+    func routes() async throws -> RoutesCatalog {
+        try await JSONDecoder().decode(RoutesCatalog.self, from: request("routes"))
+    }
+
+    func selectRoute(_ id: String) async throws {
+        _ = try await request("routes/select", body: JSONEncoder().encode(SelectRouteRequest(routeId: id)))
+    }
+
+    func pushHeartRate(_ bpm: Int) async throws {
+        _ = try await request("sensors/hr", body: JSONEncoder().encode(HeartRatePush(bpm: bpm, source: "apple-watch")))
+    }
 }

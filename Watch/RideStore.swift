@@ -3,7 +3,7 @@ import WatchKit
 
 @MainActor
 final class RideStore: ObservableObject {
-    @Published private(set) var address = UserDefaults.standard.string(forKey: "origin") ?? ""
+    @Published private(set) var address = UserDefaults.standard.string(forKey: "origin") ?? Endpoint.defaultAddress
     @Published private(set) var status = "待连接"
     @Published private(set) var online = false
     @Published private(set) var live: Sensors.Live?
@@ -13,6 +13,12 @@ final class RideStore: ObservableObject {
     @Published private(set) var queued = 0
     @Published private(set) var inFlight = 0
     @Published var notice = ""
+    @Published private(set) var workoutsList: [WorkoutSummary] = []
+    @Published private(set) var activeWorkoutId = ""
+    @Published private(set) var routesList: [RouteSummary] = []
+    @Published private(set) var activeRouteId = ""
+    @Published private(set) var catalogLoading = false
+    @Published private(set) var catalogNotice = ""
 
     private var client: CrestClient?
     private var poll: Task<Void, Never>?
@@ -102,11 +108,17 @@ final class RideStore: ObservableObject {
                     live = sample.live
                     online = true
                     status = "已连接"
+                    if let selectedId = sample.selectedWorkoutId {
+                        activeWorkoutId = selectedId
+                    }
                     if ftp == nil || sample.profileRevision != profileRevision {
                         let profile = try await api.profile()
                         guard client === api, !Task.isCancelled else { return }
                         ftp = profile.ftp
                         profileRevision = sample.profileRevision
+                    }
+                    if workoutsList.isEmpty && routesList.isEmpty && !catalogLoading {
+                        refreshCatalog()
                     }
                     delay = 1
                 } catch {
@@ -184,6 +196,79 @@ final class RideStore: ObservableObject {
             inFlight = 0
             sending = false
             if queued != 0 { scheduleTurns() }
+        }
+    }
+
+    func refreshCatalog() {
+        guard online, let client, !catalogLoading else { return }
+        catalogLoading = true
+        catalogNotice = ""
+        Task {
+            defer { catalogLoading = false }
+            do {
+                async let w = client.workouts()
+                async let r = client.routes()
+                let (wCat, rCat) = try await (w, r)
+                guard self.client === client else { return }
+                workoutsList = wCat.workouts
+                activeWorkoutId = wCat.activeWorkoutId
+                routesList = rCat.routes
+                activeRouteId = rCat.activeRouteId
+            } catch {
+                guard self.client === client else { return }
+                if !handleAuth(error) {
+                    catalogNotice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func selectWorkout(_ id: String) {
+        guard online, let client, workout?.busy != true else {
+            catalogNotice = "骑行中无法切换课表"
+            return
+        }
+        catalogNotice = ""
+        Task {
+            do {
+                try await client.selectWorkout(id)
+                guard self.client === client else { return }
+                activeWorkoutId = id
+                WKInterfaceDevice.current().play(.success)
+            } catch {
+                guard self.client === client else { return }
+                if !handleAuth(error) {
+                    catalogNotice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func selectRoute(_ id: String) {
+        guard online, let client, workout?.busy != true else {
+            catalogNotice = "骑行中无法切换路线"
+            return
+        }
+        catalogNotice = ""
+        Task {
+            do {
+                try await client.selectRoute(id)
+                guard self.client === client else { return }
+                activeRouteId = id
+                WKInterfaceDevice.current().play(.success)
+            } catch {
+                guard self.client === client else { return }
+                if !handleAuth(error) {
+                    catalogNotice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func pushWatchHeartRate(_ bpm: Int) {
+        guard online, let client else { return }
+        Task {
+            try? await client.pushHeartRate(bpm)
         }
     }
 }

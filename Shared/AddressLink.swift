@@ -2,9 +2,10 @@ import Foundation
 import WatchConnectivity
 import Combine
 
-// Only the suggested desktop address crosses devices. The watch owns its session.
+// Shares suggested desktop address (and optional one-time pairing code from QR scan) to the watch.
 final class AddressLink: NSObject, WCSessionDelegate, ObservableObject {
     @Published private(set) var suggestion = ""
+    @Published private(set) var suggestedCode = ""
     @Published private(set) var active = false
 
     override init() {
@@ -15,8 +16,15 @@ final class AddressLink: NSObject, WCSessionDelegate, ObservableObject {
         }
     }
 
-    func send(_ url: URL) throws {
-        try WCSession.default.updateApplicationContext(["desktop": url.absoluteString])
+    func send(_ url: URL, code: String? = nil) throws {
+        var payload: [String: Any] = [
+            "desktop": url.absoluteString,
+            "ts": Date().timeIntervalSince1970,
+        ]
+        if let code, Endpoint.isFourDigits(code) {
+            payload["code"] = code
+        }
+        try WCSession.default.updateApplicationContext(payload)
     }
 
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
@@ -34,6 +42,11 @@ final class AddressLink: NSObject, WCSessionDelegate, ObservableObject {
     private func accept(_ context: [String: Any]) {
         if let text = context["desktop"] as? String, let url = Endpoint.parse(text) {
             suggestion = url.absoluteString
+        }
+        if let code = context["code"] as? String, Endpoint.isFourDigits(code) {
+            suggestedCode = code
+        } else {
+            suggestedCode = ""
         }
     }
 
